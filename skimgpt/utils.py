@@ -440,6 +440,9 @@ class Config:
         self.temperature = self.filter_config["TEMPERATURE"]
         self.top_p = self.filter_config["TOP_P"]
         self.max_cot_tokens = self.filter_config["MAX_COT_TOKENS"]
+        # Concurrent in-flight Triton requests: the relevance pipeline's
+        # worker count and the Triton client's connection-pool size.
+        self.triton_max_workers = int(self.global_settings.get("TRITON_MAX_WORKERS") or 10)
         
         # HTCondor fallback configuration (optional — used when Triton is unavailable)
         htcondor_config = self.job_config.get("HTCONDOR", {})

@@ -30,7 +30,7 @@ def test_generate_posts_payload_and_returns_response():
     assert url == "http://triton.test/v2/models/m/generate"
     payload = kwargs["json"]
     assert payload["text_input"] == "prompt text"
-    assert payload["stream"] is False
+    assert "stream" not in payload
     assert payload["exclude_input_in_output"] is True
     assert json.loads(payload["sampling_parameters"]) == {
         "temperature": 0, "top_p": 0.95, "max_tokens": 1,

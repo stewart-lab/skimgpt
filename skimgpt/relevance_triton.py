@@ -54,11 +54,6 @@ def run_relevance_analysis(config: Config, km_output_path: str) -> None:
                 f"relevance_filter.DEBUG=false for production runs."
             )
 
-    # Concurrent in-flight Triton requests; the client's connection pool is
-    # sized to the same number so every worker reuses a kept-alive connection.
-    max_workers = int(config.global_settings.get("TRITON_MAX_WORKERS") or 10)
-    logger.info(f"Using max_workers={max_workers} for Triton inference")
-
     try:
         # Initialize Triton client for inference
         logger.info("Initializing Triton client for remote inference...")
@@ -66,16 +61,16 @@ def run_relevance_analysis(config: Config, km_output_path: str) -> None:
             model = TritonClient(
                 server_url=config.filter_config.get("SERVER_URL"),
                 model_name=config.filter_config.get("MODEL_NAME"),
-                temperature=config.filter_config["TEMPERATURE"],
-                top_p=config.filter_config["TOP_P"],
-                max_tokens=config.filter_config["MAX_COT_TOKENS"] if config.debug else 1,
+                temperature=config.temperature,
+                top_p=config.top_p,
+                max_tokens=config.max_cot_tokens if config.debug else 1,
                 # Streaming submits ~2-3k single-prompt calls per run. Real
                 # latency is 0.5-2s; the 300s default lets stale keep-alives
                 # wedge a worker for up to 15 min (3 retries × 300s). Tighten
                 # so a dead socket fails fast and the pool refreshes.
                 read_timeout=30,
                 max_retries=1,
-                max_concurrency=max_workers,
+                max_concurrency=config.triton_max_workers,
             )
 
             if not model.check_server_health():
@@ -83,7 +78,8 @@ def run_relevance_analysis(config: Config, km_output_path: str) -> None:
                 raise TritonBatchFailureError(f"Triton server at {model.server_url} is not responding")
 
             logger.info(f"Successfully connected to Triton server at {model.server_url}")
-            logger.info(f"Using model: {model.model_name}")
+            logger.info(f"Using model: {model.model_name}, "
+                        f"max_workers={config.triton_max_workers}")
         except TritonBatchFailureError:
             raise
         except Exception as e:
@@ -97,7 +93,7 @@ def run_relevance_analysis(config: Config, km_output_path: str) -> None:
         run_relevance_pipeline(
             config, km_output_path,
             streaming_single_prompt_infer=model.generate,
-            streaming_max_workers=max_workers,
+            streaming_max_workers=config.triton_max_workers,
         )
 
     except TritonBatchFailureError as e:

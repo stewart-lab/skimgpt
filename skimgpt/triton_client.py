@@ -88,10 +88,9 @@ class TritonClient:
             raise_on_status=False,
         )
 
-        # One host, so one pool; its size is the number of connections kept
-        # alive, which should cover every concurrent caller.
+        # pool_maxsize is the number of kept-alive connections per host; it
+        # must cover every concurrent caller or urllib3 discards and reopens.
         adapter = HTTPAdapter(
-            pool_connections=1,
             pool_maxsize=max_concurrency,
             max_retries=retry_strategy,
         )
@@ -142,8 +141,9 @@ class TritonClient:
 
         payload = {
             "text_input": text_input,
-            "stream": False,
             "sampling_parameters": json.dumps(sampling_parameters),
+            # The vLLM backend defaults to echoing the prompt ahead of the
+            # completion; callers expect text_output to be the completion only.
             "exclude_input_in_output": True,
         }
 
