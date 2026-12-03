@@ -54,6 +54,11 @@ def run_relevance_analysis(config: Config, km_output_path: str) -> None:
                 f"relevance_filter.DEBUG=false for production runs."
             )
 
+    # Concurrent in-flight Triton requests; the client's connection pool is
+    # sized to the same number so every worker reuses a kept-alive connection.
+    max_workers = int(config.global_settings.get("TRITON_MAX_WORKERS") or 10)
+    logger.info(f"Using max_workers={max_workers} for Triton inference")
+
     try:
         # Initialize Triton client for inference
         logger.info("Initializing Triton client for remote inference...")
@@ -70,6 +75,7 @@ def run_relevance_analysis(config: Config, km_output_path: str) -> None:
                 # so a dead socket fails fast and the pool refreshes.
                 read_timeout=30,
                 max_retries=1,
+                max_concurrency=max_workers,
             )
 
             if not model.check_server_health():
@@ -84,12 +90,6 @@ def run_relevance_analysis(config: Config, km_output_path: str) -> None:
             logger.error(f"Failed to initialize Triton client: {e}")
             raise TritonBatchFailureError(f"Failed to initialize Triton client: {e}") from e
 
-        # Get optional performance tuning parameters from config
-        max_workers = config.global_settings.get("TRITON_MAX_WORKERS", None)
-        if max_workers:
-            max_workers = int(max_workers)
-            logger.info(f"Using configured max_workers={max_workers} for Triton inference")
-
         # Pipelined fetch+infer: PubMed batches feed Triton submissions as
         # they land, overlapping ~30-40s of fetch wallclock with inference.
         # Raises TritonBatchFailureError when every request fails, which
@@ -97,7 +97,7 @@ def run_relevance_analysis(config: Config, km_output_path: str) -> None:
         run_relevance_pipeline(
             config, km_output_path,
             streaming_single_prompt_infer=model.generate,
-            streaming_max_workers=max_workers or 10,
+            streaming_max_workers=max_workers,
         )
 
     except TritonBatchFailureError as e:

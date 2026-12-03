@@ -4,8 +4,9 @@
 Reads PMIDs from a relevance-step input TSV (column ``ab_pmid_intersection``),
 fetches abstracts from PubMed, caches them on disk, builds the production
 relevance prompt for each abstract, then runs the same fixed prompt set through
-``TritonClient.generate_batch`` at several ``max_workers`` settings and prints
-a comparison table.
+``TritonClient.generate`` at several ``max_workers`` settings and prints a
+comparison table. Concurrency mirrors the production relevance pipeline: one
+``generate`` call per prompt, submitted to a thread pool of ``max_workers``.
 
 Usage:
     python tools/bench_triton.py \\
@@ -20,8 +21,10 @@ import csv
 import json
 import os
 import random
+import statistics
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pandas as pd
@@ -117,7 +120,7 @@ def _classify_error(r: dict) -> str:
     return "other"
 
 
-def make_client(cfg: dict, pool_size: int) -> TritonClient:
+def make_client(cfg: dict, workers: int) -> TritonClient:
     rf = cfg["relevance_filter"]
     return TritonClient(
         server_url=rf.get("SERVER_URL"),
@@ -125,14 +128,13 @@ def make_client(cfg: dict, pool_size: int) -> TritonClient:
         temperature=rf["TEMPERATURE"],
         top_p=rf["TOP_P"],
         max_tokens=1,
-        pool_connections=pool_size,
-        pool_maxsize=pool_size,
+        max_concurrency=workers,
     )
 
 
 def engine_probe(cfg: dict) -> tuple[bool, str]:
     """Single-prompt round-trip — confirms vLLM engine is serving, not just Triton."""
-    client = make_client(cfg, pool_size=5)
+    client = make_client(cfg, workers=1)
     if not client.check_server_health():
         return False, "health/ready returned non-200"
     r = client.generate("Abstract: x. Hypothesis: y. Instructions: 0 or 1. Score: ")
@@ -143,13 +145,20 @@ def engine_probe(cfg: dict) -> tuple[bool, str]:
     return True, "ok"
 
 
+def _timed_generate(client: TritonClient, prompt: str) -> tuple[dict, float]:
+    t0 = time.perf_counter()
+    r = client.generate(prompt)
+    return r, time.perf_counter() - t0
+
+
 def run_one_setting(prompts: list[str], workers: int, cfg: dict) -> dict:
-    pool_size = max(20, workers + 5)
-    client = make_client(cfg, pool_size)
+    client = make_client(cfg, workers)
     t0 = time.time()
-    results = client.generate_batch(prompts, max_workers=workers,
-                                    show_progress=True)
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        timed = list(ex.map(lambda p: _timed_generate(client, p), prompts))
     elapsed = time.time() - t0
+    results = [r for r, _ in timed]
+    latencies = sorted(lat for _, lat in timed)
     n = len(prompts)
     classes: dict[str, int] = {}
     for r in results:
@@ -161,7 +170,8 @@ def run_one_setting(prompts: list[str], workers: int, cfg: dict) -> dict:
         "n": n,
         "elapsed_s": round(elapsed, 2),
         "throughput_rps": round(n / elapsed, 2) if elapsed > 0 else 0.0,
-        "avg_latency_s": round(elapsed * workers / n, 3) if n else 0.0,
+        "p50_latency_s": round(statistics.median(latencies), 3) if n else 0.0,
+        "p95_latency_s": round(latencies[int(0.95 * (n - 1))], 3) if n else 0.0,
         "errors": errors,
         "timeouts": classes.get("timeout", 0),
         "kv_exhausted": classes.get("kv_exhausted", 0),
@@ -169,7 +179,6 @@ def run_one_setting(prompts: list[str], workers: int, cfg: dict) -> dict:
         "other_errors": errors - classes.get("timeout", 0)
                         - classes.get("kv_exhausted", 0)
                         - classes.get("http_5xx", 0),
-        "pool_size": pool_size,
     }
 
 
@@ -242,16 +251,16 @@ def main() -> int:
 
     print("\n" + "=" * 100)
     hdr = f"{'workers':>8} {'n':>5} {'elapsed_s':>10} {'rps':>8} "
-    hdr += f"{'avg_lat_s':>10} {'errors':>7} {'timeout':>8} "
-    hdr += f"{'kv_exh':>7} {'5xx':>5} {'pool':>5}"
+    hdr += f"{'p50_lat_s':>10} {'p95_lat_s':>10} {'errors':>7} "
+    hdr += f"{'timeout':>8} {'kv_exh':>7} {'5xx':>5}"
     print(hdr)
     print("-" * 100)
     for r in rows:
         print(f"{r['workers']:>8} {r['n']:>5} {r['elapsed_s']:>10} "
-              f"{r['throughput_rps']:>8} {r['avg_latency_s']:>10} "
-              f"{r['errors']:>7} {r['timeouts']:>8} "
-              f"{r['kv_exhausted']:>7} {r['http_5xx']:>5} "
-              f"{r['pool_size']:>5}")
+              f"{r['throughput_rps']:>8} {r['p50_latency_s']:>10} "
+              f"{r['p95_latency_s']:>10} {r['errors']:>7} "
+              f"{r['timeouts']:>8} {r['kv_exhausted']:>7} "
+              f"{r['http_5xx']:>5}")
     print("=" * 100)
     if aborted:
         print("Sweep ABORTED before completion — see warnings above.")
