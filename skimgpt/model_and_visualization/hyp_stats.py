@@ -281,10 +281,7 @@ def calc_chi_square(stats, p_vals, terms, d, run_type, addl_info):
             [d["intersection_counts_sum"][terms[0]], d["b_counts_sum"][terms[0]]],
             [normed_intersection_counts_sum_terms1, d["b_counts_sum"][terms[1]]],
         ]
-        chisq_stat, chisq_p, chisq_dof, chisq_expected = chisq(f_obs2, correction=True)
-        stats["chisq_b_summed"] = chisq_stat
-        p_vals["chisq_b_summed"] = chisq_p
-        addl_info["chisq_b_summed"] = ""
+        stats["chisq_b_summed"], p_vals["chisq_b_summed"], addl_info["chisq_b_summed"] = safe_chisq(f_obs2)
         f_obs = [
             [d["intersection_counts_sum"][terms[0]], d["c_counts_sum"][terms[0]]],
             [d["intersection_counts_sum"][terms[1]], d["c_counts_sum"][terms[1]]],
@@ -294,11 +291,17 @@ def calc_chi_square(stats, p_vals, terms, d, run_type, addl_info):
             [d["intersection_counts"][terms[0]][0], d["km_b_counts"][terms[0]][0]],
             [d["intersection_counts"][terms[1]][0], d["km_b_counts"][terms[1]][0]],
         ]
-    chisq_stat, chisq_p, chisq_dof, chisq_expected = chisq(f_obs, correction=True)
-    stats["chisq"] = chisq_stat
-    p_vals["chisq"] = chisq_p
-    addl_info["chisq"] = ""
+    stats["chisq"], p_vals["chisq"], addl_info["chisq"] = safe_chisq(f_obs)
     return stats, p_vals, addl_info
+
+def safe_chisq(f_obs):
+    # chi2_contingency raises ValueError when a row or column is all zeros
+    # (e.g. a term with no hits in an early censor year). Report NA instead of crashing.
+    try:
+        chisq_stat, chisq_p, chisq_dof, chisq_expected = chisq(f_obs, correction=True)
+    except ValueError:
+        return "NA", "NA", "Chi-square not computable (zero row/column in table: " + str(f_obs) + ")"
+    return chisq_stat, chisq_p, ""
 
 def calc_rat_of_rat(stats, p_vals, terms, d, run_type, addl_info):
     if run_type == "SKiM":
@@ -513,12 +516,15 @@ def calc_ci_of_oddsratio(stats, p_vals, terms, d, run_type, addl_info):
             tot=d["tot_counts"][terms[1]][0],  # Total number of counts in db for 2nd term
         )
         orig_odds_ratio_2, orig_p_value_2, ab2, a_not_ab2, b_not_ab2, remainder2 = fet_for_whole_table(contingency_table2)
-        stats[key] = orig_odds_ratio_1 / orig_odds_ratio_2
+        stats[key] = np.float64(orig_odds_ratio_1) / np.float64(orig_odds_ratio_2)  # inf/nan instead of ZeroDivisionError
         # getting CIs of odds ratios
-        upperCI0 = orig_odds_ratio_1 + Z_MULTIPLIER * np.sqrt(1 / ab1 + 1 / a_not_ab1 + 1 / b_not_ab1 + 1 / remainder1)
-        lowerCI0 = orig_odds_ratio_1 - Z_MULTIPLIER * np.sqrt(1 / ab1 + 1 / a_not_ab1 + 1 / b_not_ab1 + 1 / remainder1)
-        upperCI1 = orig_odds_ratio_2 + Z_MULTIPLIER * np.sqrt(1 / ab2 + 1 / a_not_ab2 + 1 / b_not_ab2 + 1 / remainder2)
-        lowerCI1 = orig_odds_ratio_2 - Z_MULTIPLIER * np.sqrt(1 / ab2 + 1 / a_not_ab2 + 1 / b_not_ab2 + 1 / remainder2)
+        # se is the SE of log(OR), so build the CI on the log scale and exponentiate back to the OR scale.
+        log_or1, se1 = log_odds_ratio_and_se(ab1, a_not_ab1, b_not_ab1, remainder1)
+        log_or2, se2 = log_odds_ratio_and_se(ab2, a_not_ab2, b_not_ab2, remainder2)
+        upperCI0 = np.exp(log_or1 + Z_MULTIPLIER * se1)
+        lowerCI0 = np.exp(log_or1 - Z_MULTIPLIER * se1)
+        upperCI1 = np.exp(log_or2 + Z_MULTIPLIER * se2)
+        lowerCI1 = np.exp(log_or2 - Z_MULTIPLIER * se2)
         CI_info = " NEED to add CIINFO for KM here."
     overlapStr = " CIs (" + CI_info + ") OVERLAP. NOT SIGNIFICANT at CI LEVEL:" + str(CI_LEVEL)
     pval = 1
@@ -539,6 +545,19 @@ def calc_ci_of_oddsratio(stats, p_vals, terms, d, run_type, addl_info):
         + overlapStr
     )
     return stats, p_vals, addl_info
+
+def log_odds_ratio_and_se(ab, a_not_ab, b_not_ab, remainder):
+    # Returns (log OR, Woolf SE of log OR = sqrt(1/a + 1/b + 1/c + 1/d)) for a 2x2 table.
+    # If any cell is zero (e.g. a B term with no/few hits in an early censor year), apply the
+    # Haldane-Anscombe correction (add 0.5 to every cell) to BOTH the log OR and the SE, so the
+    # CI is finite and appropriately wide instead of collapsing to [0, 0] or dividing by zero.
+    cells = [float(c) for c in (ab, a_not_ab, b_not_ab, remainder)]
+    if min(cells) == 0:
+        cells = [c + 0.5 for c in cells]
+    a, b, c, d = cells
+    log_or = np.log(a) + np.log(d) - np.log(b) - np.log(c)
+    se = np.sqrt(1.0 / a + 1.0 / b + 1.0 / c + 1.0 / d)
+    return log_or, se
 
 def fet_for_whole_table(contingency_table):
     # Construct the contingency table

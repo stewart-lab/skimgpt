@@ -76,7 +76,7 @@ plot_timeline <- function(bt, shared_axis, by_celltype = FALSE) {
     scale_x_continuous(limits = c(-1.5, 1.5)) +
     facet_wrap(~set, nrow = 1, scales = if (shared_axis) "fixed" else "free_y") +
     labs(
-      title = "Amacrine cell marker ranking (Bradley-Terry)",
+      title = "Bradley-Terry ranking",
       x = NULL, y = value_lab,
       caption = if (shared_axis) shared_caption else NULL
     ) +

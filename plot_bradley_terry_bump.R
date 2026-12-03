@@ -91,13 +91,13 @@ plot_bump <- function(bt, y_var, y_lab, title, reverse_y = FALSE) {
 
 p_rank <- plot_bump(
   bt, "Rank", "Rank",
-  paste0("Amacrine cell marker ranking: ", early_name, " vs all passes (Bradley-Terry rank)"),
+  paste0("Ranking: ", early_name, " vs all passes (Bradley-Terry rank)"),
   reverse_y = TRUE
 )
 
 p_slope <- plot_bump(
   bt, "value", "log2(Bradley-Terry strength)",
-  paste0("Amacrine cell marker ranking: ", early_name, " vs all passes (Bradley-Terry strength)")
+  paste0("Ranking: ", early_name, " vs all passes (Bradley-Terry strength)")
 ) +
   geom_hline(yintercept = 0, colour = "grey60", linetype = "dashed", linewidth = 0.4) +
   labs(caption = paste0(
@@ -151,7 +151,7 @@ plot_winloss <- function(winloss, bt_set, bt_name) {
 
   p <- plot_bump(
     wl, "Rank", "Rank",
-    paste0("Amacrine cell marker ranking: win-loss record vs Bradley-Terry (", bt_name, ")"),
+    paste0("Ranking: win-loss record vs Bradley-Terry (", bt_name, ")"),
     reverse_y = TRUE
   )
   if (any(winloss$not_meaningful)) {
