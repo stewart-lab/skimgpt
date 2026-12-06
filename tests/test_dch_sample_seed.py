@@ -45,7 +45,6 @@ def _sampled_pmids(v1, v2, config, rng):
     return [extract_pmid(entry) for entry in consolidated.split(DELIMITER) if entry.strip()]
 
 
-# --- seeded reproducibility ---------------------------------------------------
 
 
 def test_same_seed_same_iteration_reproduces_sample():
