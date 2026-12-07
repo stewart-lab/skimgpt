@@ -40,6 +40,8 @@ This repository provides tools to SKIM through PubMed abstracts to evalaute hypo
      ```
  
   4. **Configuring Parameters**
+  **You must create a `config.json` file in the repository root before running a job.** Copy the template and edit it: `cp config_template.json config.json`. The job will not run without it.
+
   The `config.json` file includes global parameters as well as several job types, each with unique paramenters. Please view the [`config` Module Overview] (#config-overview)  to help set up your job.
   
   5. **Running the script**

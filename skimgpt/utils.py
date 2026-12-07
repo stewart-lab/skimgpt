@@ -391,8 +391,15 @@ class Config:
     def __init__(self, config_path: str):
         self.job_config_path = config_path
 
-        with open(self.job_config_path, "r") as config_file:
-            self.job_config = json.load(config_file)
+        try:
+            with open(self.job_config_path, "r") as config_file:
+                self.job_config = json.load(config_file)
+        except FileNotFoundError:
+            raise FileNotFoundError(
+                f"Config file not found: {os.path.abspath(self.job_config_path)}\n"
+                "Create it by copying the template (cp config_template.json config.json) "
+                "and filling in your job settings. See 'Configuring Parameters' in the README."
+            ) from None
         self.global_settings = self.job_config["GLOBAL_SETTINGS"]
 
         # Add API configuration first
