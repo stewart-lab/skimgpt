@@ -34,9 +34,9 @@ class CostEstimator:
         elif self.model == "gpt-5":
             self.input_cost_per_million = 1.25
             self.output_cost_per_million = 10.00
-        elif self.model == "gpt-6.2-sol":
-            self.input_cost_per_million = 2.00
-            self.output_cost_per_million = 10.00
+        elif self.model == "gpt-6-luna":
+            self.input_cost_per_million = 0.10
+            self.output_cost_per_million = 0.50
         elif self.model == "r1":
             self.input_cost_per_million = 0.55
             self.output_cost_per_million = 2.19
